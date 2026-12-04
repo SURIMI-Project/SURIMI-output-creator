@@ -6,7 +6,7 @@
         "market_sales_statistics": [
             {
                 "market_code": "ESARN",
-                "currency": "EUR",
+                "currency_code": "EUR",
                 "sales_statistics": [
                     {
                         "fleet_segment": {
@@ -84,7 +84,7 @@
             },
             {
                 "market_code": "ESBRX",
-                "currency": "EUR",
+                "currency_code": "EUR",
                 "sales_statistics": [
                     {
                         "fleet_segment": {
@@ -126,7 +126,7 @@
             },
             {
                 "market_code": "ESBLA",
-                "currency": "EUR",
+                "currency_code": "EUR",
                 "sales_statistics": [
                     {
                         "fleet_segment": {

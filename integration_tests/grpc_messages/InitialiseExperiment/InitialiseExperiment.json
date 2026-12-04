@@ -2,12 +2,8 @@
   "experiment_id": "3CD4786B-AABA-482E-9A2D-CAC4B2F6BAD6",
   "simulation": {
     "case_study_name": "Northwestern Mediterranean Sea",
-    "start_date_time": {
-      "seconds": 1356998400
-    },
-    "maximum_end_date_time": {
-      "seconds": 2524608000
-    },
+    "start_date_time": "2013-01-01T00:00:00Z",
+    "maximum_end_date_time": "2050-01-01T00:00:00Z",
     "time_step": "P1M",
     "geography": {
       "raster_cell_origin": 1,
@@ -31,7 +27,7 @@
       "gear_code": "ISSCFG",
       "life_stage": "dwc:lifeStage",
       "market_code": "UN/LOCODE",
-      "currency": "ISO 4217",
+      "currency_code": "ISO 4217",
       "country_code": "ISO 3166-1 alpha-3",
       "category_code": "",
       "measurements": {
@@ -163,7 +159,7 @@
       ],
       "currencies": [
         {
-          "code": "EUR"
+          "currency_code": "EUR"
         }
       ],
       "species": [
@@ -799,7 +795,5 @@
     }
   },
   "scenario_name": "northwestern_med",
-  "end_date_time": {
-    "seconds": 2524608000
-  }
+  "end_date_time": "2050-01-01T00:00:00Z"
 }
