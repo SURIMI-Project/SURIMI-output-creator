@@ -1,7 +1,7 @@
 grpcio
 grpc-interceptor
-protobuf>=7.35.0
-surimi-surimi-protocol-grpc-python==1.85.4.1.20261123110745+6b2079ac565b
+protobuf>=7.36.2
+surimi-surimi-protocol-grpc-python==1.82.0.1.20261202172457+9c41d39f37f2
 --extra-index-url https://buf.build/gen/python
 python-dateutil
 boto3
