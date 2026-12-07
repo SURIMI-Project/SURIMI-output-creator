@@ -41,14 +41,14 @@ C:\Users\<user>\source\repos\SURIMI-output-creator>docker build -f Dockerfile . 
 To run it, execute the following command. You can then connect Postman to http://localhost:5189 and send messages to the container
 
 ```bash
-C:\Users\<user>\source\repos\SURIMI-output-creator>docker run -p 5189:5189 rikkert242/outputcreator:latest
+C:\Users\<user>\source\repos\SURIMI-output-creator>docker run -p 5189:5189 ghcr.io/surimi-project/outputcreator:latest
 ```
 
 ### Push
 After the image is created, you can push it to a docker registry. The following command will push the image to the docker hub. Make sure you are logged in to the docker hub before running this command.
-As an example the rikkert242/output-creator image is used. You can change this to your own docker hub username and image name.
+As an example the ghcr.io/surimi-project/output-creator image is used. You can change this to your own docker hub username and image name.
 ```bash
-C:\Users\<user>\source\repos\SURIMI-output-creator>docker push rikkert242/outputcreator:latest
+C:\Users\<user>\source\repos\SURIMI-output-creator>docker push ghcr.io/surimi-project/outputcreator:latest
 ```
 
 ## Virtual Environment
