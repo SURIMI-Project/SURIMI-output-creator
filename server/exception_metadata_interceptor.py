@@ -23,6 +23,9 @@ class exception_metadata_interceptor(ServerInterceptor):
             raise
 
         except Exception as e:
+            if context.code() is not None:
+                raise
+
             logging.error(f"Exception in {method_name}: {type(e).__name__}: {str(e)}")
             logging.error(f"   Traceback:")
             traceback.print_exc()
@@ -34,7 +37,7 @@ class exception_metadata_interceptor(ServerInterceptor):
 
             context.set_trailing_metadata(metadata)
             msg = getattr(e, "message", None) or str(e) or context.details() or "no message"
-            raise GrpcException(grpc.StatusCode.INTERNAL, "Error in output-creator: " +msg)
+            context.abort(grpc.StatusCode.INTERNAL, "Error in output-creator: " + msg)
 
 
 

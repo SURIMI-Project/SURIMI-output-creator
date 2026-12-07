@@ -2,7 +2,7 @@ import struct
 from dataclasses import dataclass
 from typing import Iterator, Optional
 
-from message_registry import message_registry
+from server.message_registry import message_registry
 
 
 # Must match recorder.py exactly

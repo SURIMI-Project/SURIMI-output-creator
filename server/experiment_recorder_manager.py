@@ -1,7 +1,7 @@
 import logging
 import os
 import threading
-from binary_recorder import binary_recorder
+from server.binary_recorder import binary_recorder
 
 class experiment_recorder_manager:
     """

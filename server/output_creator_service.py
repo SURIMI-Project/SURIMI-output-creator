@@ -1,16 +1,12 @@
 import logging
-import sys
-from datetime import datetime
 import grpc
 from server.message_registry import message_registry
 from server.common_functions import log_and_abort, require_not_empty
 # from server.stream_reader import stream_reader
 from server.experiment import experiment
-from surimi.v1 import output_creator_service_pb2_grpc, initialise_experiment_pb2, experiment_step_pb2, finalise_experiment_pb2, cancel_experiment_pb2, get_protocol_version_pb2, update_catch_disposition_statistics_pb2, update_biomass_statistics_pb2, update_sales_statistics_pb2, update_fishing_activity_statistics_pb2, update_species_prices_statistics_pb2, simulation_pb2, update_stock_assessment_pb2
-from common_functions import log_and_abort, require_not_empty
-from google.protobuf.json_format import MessageToDict
-import subprocess
+from surimi.v1 import output_creator_service_pb2_grpc, initialise_experiment_pb2, experiment_step_pb2, finalise_experiment_pb2, cancel_experiment_pb2, get_protocol_version_pb2, update_catch_disposition_statistics_pb2, update_biomass_statistics_pb2, update_sales_statistics_pb2, update_fishing_activity_statistics_pb2, update_species_prices_statistics_pb2, update_stock_assessment_pb2
 from server.experiment_recorder_manager import experiment_recorder_manager
+from server.netcdf_worker_main import process_experiment
 
 class OutputCreatorService(output_creator_service_pb2_grpc.OutputCreatorServiceServicer):
     def __init__(self, experiment_dictionary, version: str):
@@ -78,14 +74,12 @@ class OutputCreatorService(output_creator_service_pb2_grpc.OutputCreatorServiceS
             log_and_abort(context, grpc.StatusCode.INVALID_ARGUMENT, f"Simulation Id {request.experiment_id} not known. Cannot finalise.")
 
         logging.info(f"Finalise for simulation {request.experiment_id}")
-        self.experiment_dictionary[request.experiment_id].isFinalised = True
-
-        self.experiment_dictionary[request.experiment_id].experiment_recorder_manager.finalise_experiment(request.experiment_id)
-
-        # check if this is the last simulation of the experiment to finish, if so, we can finalise the experiment and upload the results to S3. We check this by looking at the end date of the simulation, if it is in the past, it means that this simulation has finished all its steps and is now being finalised. If there are other simulations that are not yet finalised and have an end date in the past, it means that they have also finished their steps but are not yet finalised, so we should not finalise the experiment yet.
-        experiment_id = self.experiment_dictionary[request.experiment_id].experiment_id
-
-        self.start_netcdf_subprocess(experiment_id, self.experiment_dictionary[request.experiment_id].end_date_time, self.experiment_dictionary[request.experiment_id].simulation)
+        exp = self.experiment_dictionary[request.experiment_id]
+        with exp.finalisation_lock:
+            if not exp.isFinalised:
+                exp.experiment_recorder_manager.finalise_experiment(request.experiment_id)
+                process_experiment(exp.experiment_id, exp.end_date_time, exp.simulation)
+                exp.isFinalised = True
 
         return finalise_experiment_pb2.FinaliseExperimentResponse(
             experiment_id=request.experiment_id
@@ -232,17 +226,4 @@ class OutputCreatorService(output_creator_service_pb2_grpc.OutputCreatorServiceS
 
         return update_stock_assessment_pb2.UpdateStockAssessmentResponse(
             experiment_id=request.experiment_id
-        )
-
-    def start_netcdf_subprocess(self, experiment_id: str, end_date_time: datetime, simulation: simulation_pb2.Simulation):
-        subprocess.Popen(
-            [
-                sys.executable,
-                "server/netcdf_worker_main.py",
-                experiment_id,
-                f"experiments/{experiment_id}/{experiment_id}.bin",
-                f"experiments/{experiment_id}",
-                end_date_time.isoformat(),
-                simulation.SerializeToString().hex(),
-            ],
         )

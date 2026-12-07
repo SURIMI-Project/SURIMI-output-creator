@@ -18,7 +18,7 @@ The code is licenced under the **EUROPEAN UNION PUBLIC LICENCE v. 1.2 (EUPL-1.2)
 
 - Accept and validate experiment lifecycle messages (`InitialiseExperiment`, `ExperimentStep`, `FinaliseExperiment`, `CancelExperiment`).
 - Receive statistics messages from the simulation each simulated month and record them to a binary file on disk.
-- After finalisation, spawn a subprocess that reads the binary file and writes a NetCDF4 output file.
+- During finalisation, read the binary file and write a NetCDF4 output file.
 - Upload the finished NetCDF4 output file (`.nc`) to an S3 bucket.
 - Delete local experiment artifacts after a successful S3 upload to prevent pod disk growth.
 - Expose gRPC reflection so that tools like Postman can discover available methods automatically.
@@ -45,7 +45,7 @@ These messages control the experiment lifecycle. Their content is **not** writte
 |---|---|
 | `InitialiseExperiment` | Creates a new experiment record and opens the binary recording file |
 | `ExperimentStep` | Signals the start of a new simulated month; acknowledged immediately |
-| `FinaliseExperiment` | Closes the binary file and spawns the output-generation subprocess |
+| `FinaliseExperiment` | Closes the binary file, generates and uploads the output, then responds |
 | `CancelExperiment` | Closes and deletes the binary file; no output is produced |
 | `GetProtocolVersion` | Returns the currently loaded protocol version; no experiment state involved |
 
@@ -83,27 +83,27 @@ The SURIMI simulation models themselves do not produce any files. Instead, they 
 
 ## Service architecture
 
-The Output Creator is a single-process Python gRPC server that listens on port `5189` and handles all inbound messages from the SURIMI Controller. It follows a **two-phase record-then-replay** design: during an experiment, every statistics message is immediately serialised and appended to a binary file by a background writer thread, so the gRPC response path is never blocked on disk I/O. Once the experiment is finalised, a separate Python subprocess (`netcdf_worker_main.py`) is spawned to read the binary file and produce a NetCDF4 output file, allowing the `FinaliseExperiment` call to return to the controller without waiting for output generation. The finished output files are uploaded to an S3-compatible object store via `boto3`. The server uses gRPC interceptors for cross-cutting concerns: one attaches protocol-version metadata to every response, and another catches unhandled exceptions and converts them into structured gRPC errors.
+The Output Creator is a single-process Python gRPC server that listens on port `5189` and handles all inbound messages from the SURIMI Controller. It follows a **two-phase record-then-replay** design: during an experiment, every statistics message is immediately serialised and appended to a binary file by a background writer thread, so the gRPC response path is never blocked on disk I/O. During finalisation, `netcdf_worker_main.py` reads the binary file, produces a NetCDF4 output file, and uploads it to an S3-compatible object store via `boto3`. The RPC responds only after those operations complete. The server uses gRPC interceptors for cross-cutting concerns: one attaches protocol-version metadata to every response, and another catches unhandled exceptions and converts them into structured gRPC errors.
 
 ### High-Level Architecture
 
 The Output Creator uses a **two-phase record-then-replay** design to minimise the overhead imposed on the running simulation:
 
 1. **Record phase** — During the experiment every statistics message is serialised and appended to a binary file by a background writer thread. The gRPC handler enqueues the serialised bytes and returns immediately, so the simulation is never blocked on disk I/O.
-2. **Replay phase** — After `FinaliseExperiment` is received, a separate Python subprocess (`netcdf_worker_main.py`) reads the binary file frame by frame, reconstructs the time-series data, and writes a NetCDF4 file. The `FinaliseExperiment` RPC call itself returns immediately to the caller; output generation (10–15 minutes for a 50-year, large-area experiment) happens independently.
+2. **Replay phase** — `FinaliseExperiment` reads the binary file frame by frame, reconstructs the time-series data, writes a NetCDF4 file, and uploads it. The RPC waits for completion; output generation can take 10–15 minutes for a 50-year, large-area experiment.
 
 ```mermaid
 flowchart TD
     CTRL["SURIMI Controller"]
     OC["Output Creator\ngRPC server :5189"]
     BIN["Binary recording file\nexperiments/{id}/{id}.bin"]
-    WORKER["netcdf_worker_main.py\n(subprocess)"]
+    WORKER["netcdf_worker_main.py\n(in-process)"]
     NC["NetCDF file\nexperiments/{id}/{id}.nc"]
     S3["S3 Bucket\noutput_creator/experiments/{id}/"]
 
     CTRL -- "gRPC messages\n(lifecycle + statistics)" --> OC
     OC -- "records statistics frames to" --> BIN
-    OC -- "FinaliseExperiment\n→ spawns subprocess" --> WORKER
+    OC -- "FinaliseExperiment\n→ process and wait" --> WORKER
     WORKER -- "reads binary file" --> BIN
     WORKER -- "writes" --> NC
     WORKER -- "uploads via boto3" --> S3
@@ -118,7 +118,7 @@ sequenceDiagram
     participant Sim as Simulation
     participant OC as Output Creator
     participant BIN as Binary file
-    participant WRK as Worker subprocess
+    participant WRK as Output processing
 
     Sim->>OC: InitialiseExperiment
     OC->>BIN: open file for writing
@@ -138,12 +138,12 @@ sequenceDiagram
 
     Sim->>OC: FinaliseExperiment
     OC->>BIN: close file
-    OC->>WRK: spawn subprocess
-    OC-->>Sim: OK  ← returns immediately
-
+    OC->>WRK: process experiment
     WRK->>BIN: read all frames
     WRK->>WRK: build NetCDF file
     WRK->>S3: upload
+    WRK-->>OC: completed
+    OC-->>Sim: OK
 ```
 
 #### Binary frame format
@@ -159,9 +159,9 @@ Each recorded message is stored as a **32-byte header** followed by the raw prot
 ```
 The recorder runs a **background writer thread** (`binary_recorder`). The gRPC handler calls `recorder.record(...)` which enqueues the serialised message and returns immediately — the disk write happens off the critical path, so the simulation is not blocked.
 
-#### Output subprocess
+#### Output processing
 
-`FinaliseExperiment` spawns `netcdf_worker_main.py` as a separate Python subprocess. This means the gRPC `FinaliseExperiment` call returns immediately to the simulation, while output generation (which can take 10–15 minutes for a 50-year, large-area experiment) runs independently in the same Kubernetes pod.
+`FinaliseExperiment` calls `netcdf_worker_main.py` in the gRPC server process and waits for output generation and upload. NetCDF generation is serialized across requests because the underlying library is not thread-safe. Failures are returned as gRPC errors and local files are retained. Clients need a deadline long enough for processing (10–15 minutes for a 50-year, large-area experiment); a client deadline or cancellation does not stop server-side processing.
 
 ### Message flow
 
@@ -170,7 +170,7 @@ sequenceDiagram
     participant CTRL as SURIMI Controller
     participant OC as Output Creator
     participant BIN as Binary file
-    participant WRK as Worker subprocess
+    participant WRK as Output processing
 
     CTRL->>OC: InitialiseExperiment
     OC->>BIN: open file for writing
@@ -190,12 +190,12 @@ sequenceDiagram
 
     CTRL->>OC: FinaliseExperiment
     OC->>BIN: close file
-    OC->>WRK: spawn subprocess
-    OC-->>CTRL: OK  ← returns immediately
-
+    OC->>WRK: process experiment
     WRK->>BIN: read all frames
     WRK->>WRK: build NetCDF4 file
     WRK->>S3: upload
+    WRK-->>OC: completed
+    OC-->>CTRL: OK
 ```
 
 ### Key design decisions / trade-offs
@@ -203,7 +203,7 @@ sequenceDiagram
 | Decision | Rationale |
 |---|---|
 | Background writer thread | Decouples disk I/O from the gRPC response path; the simulation is never blocked waiting for a write to complete |
-| Subprocess for output generation | Output generation runs completely independently; the `FinaliseExperiment` call returns immediately to the controller |
+| Synchronous output generation | `FinaliseExperiment` reports success only after output generation and upload |
 | Incremental NetCDF4 writes | Keeps peak memory at ~hundreds of MB instead of ~tens of GB for large spatial experiments |
 | `complevel=1` zlib compression | Balances file size against write latency; higher compression levels significantly increase write time |
 | gRPC reflection enabled | Allows Postman and other tools to discover all available RPC methods without a `.proto` file |
@@ -342,7 +342,7 @@ flowchart LR
     S3["S3 Bucket\n(EDITO Datalab)"]
 
     OC -- "writes during experiment" --> BIN
-    OC -- "subprocess writes after finalise" --> NC
+    OC -- "writes during finalise" --> NC
     NC -- "boto3 upload (.nc only)" --> S3
 ```
 
@@ -416,7 +416,7 @@ SURIMI-output-creator/
 │   ├── binary_recorder.py               # Background-threaded binary file writer
 │   ├── binary_reader.py                 # Reads binary file back frame by frame for replay
 │   ├── experiment_recorder_manager.py   # Manages recorder lifetime per experiment
-│   ├── netcdf_worker_main.py            # Subprocess entry point for output generation
+│   ├── netcdf_worker_main.py            # In-process output generation and upload
 │   ├── message_registry.py              # Maps message types ↔ frame type IDs ↔ handler methods
 │   ├── s3_storage.py                    # Uploads/downloads results to/from S3
 │   ├── vault_service.py                 # Loads secrets from HashiCorp Vault into env vars
