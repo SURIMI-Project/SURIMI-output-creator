@@ -35,7 +35,7 @@ Create a docker image from the Dockerfile in the root of the repository. The ima
 Start Docker Desktop and make sure it is running. Then run the following command in the command line:
 
 ```bash
-C:\Users\<user>\source\repos\SURIMI-output-creator>docker build -f Dockerfile . -t rikkert242/outputcreator:latest
+C:\Users\<user>\source\repos\SURIMI-output-creator>docker build -f Dockerfile . -t ghcr.io/surimi-project/surimioutputcreator:latest
 ```
 ### Run
 To run it, execute the following command. You can then connect Postman to http://localhost:5189 and send messages to the container
@@ -94,6 +94,7 @@ The `.bin` file is not uploaded.
 
 If the S3 upload succeeds, the local experiment directory is deleted to avoid filling the pod filesystem with completed experiment artifacts.
 If the upload fails, local files are kept so the upload can be retried.
+`FinaliseExperiment` returns successfully only after generation and upload complete. Generation or upload failures are reported as gRPC errors. Output generation can take 10–15 minutes for large experiments; clients should allow a sufficiently long RPC deadline. If a client deadline expires, the server may still finish processing. A repeated finalisation call waits for any ongoing finalisation or returns the completed result.
 
 
 # SURIMI

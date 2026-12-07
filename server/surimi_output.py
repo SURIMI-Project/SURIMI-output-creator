@@ -12,7 +12,7 @@ from surimi.v1 import update_stock_assessment_pb2
 from surimi.v1 import double_statistics_pb2
 from datetime import datetime
 from dateutil.relativedelta import relativedelta
-from message_registry import message_registry
+from server.message_registry import message_registry
 
 class OutputType(Enum):
     NET_CDF = "NetCDF"

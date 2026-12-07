@@ -1,4 +1,5 @@
 import datetime
+import threading
 
 from server.experiment_recorder_manager import experiment_recorder_manager
 from surimi.v1 import simulation_pb2
@@ -11,3 +12,4 @@ class experiment:
         self.experiment_id: str = experiment_id
         self.end_date_time: datetime = None
         self.isFinalised: bool = False
+        self.finalisation_lock = threading.Lock()

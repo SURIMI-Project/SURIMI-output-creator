@@ -25,7 +25,7 @@ This is a Python gRPC server that receives simulation statistics from the SURIMI
 | `server/output_creator_service.py` | Main gRPC servicer — handles all RPC methods |
 | `server/experiment.py` | `experiment` dataclass — holds state per experiment |
 | `server/experiment_recorder_manager.py` | Manages binary recording of messages |
-| `server/netcdf_worker_main.py` | Subprocess that writes NetCDF files |
+| `server/netcdf_worker_main.py` | Synchronously generates and uploads NetCDF files |
 | `server/s3_storage.py` | S3 upload helper |
 | `server/vault_service.py` | Loads Vault secrets into environment variables |
 
