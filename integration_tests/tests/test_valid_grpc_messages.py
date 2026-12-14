@@ -43,5 +43,12 @@ def _collect_fixtures():
 
 @pytest.mark.parametrize("json_file,message_cls", _collect_fixtures())
 def test_grpc_message_is_valid(json_file, message_cls):
+    # Arrange
     data = json.loads(json_file.read_text(encoding="utf-8"))
-    json_format.ParseDict(data, message_cls(), ignore_unknown_fields=False)
+    message = message_cls()
+
+    # Act
+    parsed_message = json_format.ParseDict(data, message, ignore_unknown_fields=False)
+
+    # Assert
+    assert parsed_message is message
