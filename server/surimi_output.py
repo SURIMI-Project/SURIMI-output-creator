@@ -409,8 +409,37 @@ class surimi_output:
         only the remaining small variables need to be added.
         For Zarr the full in-memory arrays are serialised in one shot via xarray.
         """
+        yearly_variable_specs = {
+            "gross_catch_total_yearly": (
+                self.gross_total_data, ("year", "species", "fleet"), self.mass_unit,
+            ),
+            "live_discards_total_yearly": (
+                self.live_total_data, ("year", "species", "fleet"), self.mass_unit,
+            ),
+            "dead_discards_total_yearly": (
+                self.dead_total_data, ("year", "species", "fleet"), self.mass_unit,
+            ),
+            "biomass_total_yearly": (
+                self.biomass_total_data, ("year", "species"), self.mass_unit,
+            ),
+            "price_yearly": (
+                self.price_data, ("year", "species", "market", "category"), "EUR",
+            ),
+            "sales_value_yearly": (
+                self.sales_value_data, ("year", "species", "fleet", "market"), "EUR",
+            ),
+        }
+        yearly_years, yearly_data = self._build_yearly_data({
+            name: spec[0] for name, spec in yearly_variable_specs.items()
+        })
+        year_values = sorted(set(yearly_years) | {r[0] for r in self._stock_assessment_records})
+        aligned_yearly_data = {
+            name: self._align_yearly_data(yearly_years, data, year_values)
+            for name, data in yearly_data.items()
+        }
+
         if self.file_type == OutputType.NET_CDF:
-            self._finalize_netcdf_file()
+            self._finalize_netcdf_file(year_values, yearly_variable_specs, aligned_yearly_data)
             return
 
         # --- Zarr path ---
@@ -422,24 +451,23 @@ class surimi_output:
         dims_sale  = ("time", "species", "fleet", "market")
         dims_activity = ("time", "fleet")
 
-        # Build stock assessment arrays from collected records
-        _stock_vars: dict = {}
-        _stock_coords: dict = {}
+        # Build year-dimension variables from collected records
+        _year_vars: dict = {
+            name: (dimensions, aligned_yearly_data[name], {"units": units})
+            for name, (_, dimensions, units) in yearly_variable_specs.items()
+        }
+        _year_coords: dict = {"year": ("year", year_values)}
         if self._stock_assessment_records:
-            _sa_years = sorted(set(r[0] for r in self._stock_assessment_records))
-            _N_YEAR = len(_sa_years)
-            _N_SPECIES = len(self.species_pairs)
-            _stock_status_arr = np.full((_N_YEAR, _N_SPECIES), np.nan, dtype=np.float32)
-            _exploitation_arr = np.full((_N_YEAR, _N_SPECIES), np.nan, dtype=np.float32)
+            _stock_status_arr = np.full((len(year_values), self.N_SPECIES), np.nan, dtype=np.float32)
+            _exploitation_arr = np.full((len(year_values), self.N_SPECIES), np.nan, dtype=np.float32)
             for _year, _sp_idx, _ss, _expl in self._stock_assessment_records:
-                _y_idx = _sa_years.index(_year)
+                _y_idx = year_values.index(_year)
                 _stock_status_arr[_y_idx, _sp_idx] = _ss
                 _exploitation_arr[_y_idx, _sp_idx] = _expl
-            _stock_vars = {
+            _year_vars.update({
                 "stock_status": (("year", "species"), _stock_status_arr),
                 "exploitation": (("year", "species"), _exploitation_arr),
-            }
-            _stock_coords = {"year": ("year", _sa_years)}
+            })
 
         ds = xr.Dataset(
             data_vars={
@@ -455,7 +483,7 @@ class surimi_output:
                 "sales_value":    (dims_sale, self.sales_value_data, {"units": "EUR"}),
                 "sales_quantity": (dims_sale, self.sales_quantity_data, {"units": "kg"}),
                 "fishing_activity": (dims_activity, self.fishing_activity_data),
-                **_stock_vars,
+                **_year_vars,
                 "species_code":        ("species", self.species_codes),
                 "species_life_stage":  ("species", self.species_stages),
                 "market_code":         ("market", self.market_codes),
@@ -467,7 +495,7 @@ class surimi_output:
                 "time": ("time", self.time_list),
                 "lat":  ("lat", self.lat_values.astype(np.float32)),
                 "lon":  ("lon", self.lon_values.astype(np.float32)),
-                **_stock_coords,
+                **_year_coords,
             },
         )
 
@@ -563,7 +591,7 @@ class surimi_output:
         nc.sync()
         logging.info(f"NetCDF4 file opened for incremental writes: {self.output_location}")
 
-    def _finalize_netcdf_file(self):
+    def _finalize_netcdf_file(self, year_values, yearly_variable_specs, yearly_data):
         """Write remaining in-memory (small) variables to the open NetCDF4 file
         and close it."""
         nc = self._nc_file
@@ -584,22 +612,20 @@ class surimi_output:
         _make_float_var("sales_value",         ("time", "species", "fleet", "market"),   self.sales_value_data,   units="EUR")
         _make_float_var("sales_quantity",      ("time", "species", "fleet", "market"),   self.sales_quantity_data, units="kg")
         _make_float_var("fishing_activity",    ("time", "fleet"),            self.fishing_activity_data)
+        nc.createDimension("year", len(year_values))
+        year_var = nc.createVariable("year", "i4", ("year",))
+        year_var[:] = np.array(year_values, dtype=np.int32)
+        for name, (_, dimensions, units) in yearly_variable_specs.items():
+            _make_float_var(name, dimensions, yearly_data[name], units=units)
 
-        # Stock assessment (optional — year dimension created on demand)
+        # Stock assessment (optional)
         if self._stock_assessment_records:
-            sa_years = sorted(set(r[0] for r in self._stock_assessment_records))
-            N_YEAR   = len(sa_years)
-            N_SP     = len(self.species_pairs)
-            stock_status_arr = np.full((N_YEAR, N_SP), np.nan, dtype=np.float32)
-            exploitation_arr = np.full((N_YEAR, N_SP), np.nan, dtype=np.float32)
+            stock_status_arr = np.full((len(year_values), self.N_SPECIES), np.nan, dtype=np.float32)
+            exploitation_arr = np.full((len(year_values), self.N_SPECIES), np.nan, dtype=np.float32)
             for year, sp_idx, ss, expl in self._stock_assessment_records:
-                y_idx = sa_years.index(year)
+                y_idx = year_values.index(year)
                 stock_status_arr[y_idx, sp_idx] = ss
                 exploitation_arr[y_idx, sp_idx] = expl
-
-            nc.createDimension("year", N_YEAR)
-            year_var     = nc.createVariable("year", "i4", ("year",))
-            year_var[:]  = np.array(sa_years, dtype=np.int32)
 
             sv = nc.createVariable("stock_status", "f4", ("year", "species"),
                 fill_value=self.fill_value, zlib=True, complevel=1)
@@ -680,4 +706,40 @@ class surimi_output:
             if t.year == d.year and t.month == d.month:
                 return i
         raise ValueError(f"Date {date_str} is outside range {self.time_list[0]} → {self.time_list[-1]}")
+
+    def _build_yearly_data(self, monthly_data_by_name: dict[str, np.ndarray]):
+        months_by_year: dict[int, list[tuple[int, int]]] = {}
+        for time_index, date in enumerate(self.time_list):
+            months_by_year.setdefault(date.year, []).append((date.month, time_index))
+
+        complete_year_time_indices = [
+            (
+                year,
+                [time_index for _, time_index in sorted(monthly_indices)],
+            )
+            for year, monthly_indices in sorted(months_by_year.items())
+            if len(monthly_indices) == 12 and {month for month, _ in monthly_indices} == set(range(1, 13))
+        ]
+        yearly_data = {
+            name: np.full((len(complete_year_time_indices), *monthly_data.shape[1:]), np.nan, dtype=np.float32)
+            for name, monthly_data in monthly_data_by_name.items()
+        }
+        for year_index, (_, time_indices) in enumerate(complete_year_time_indices):
+            for name, monthly_data in monthly_data_by_name.items():
+                yearly_months = monthly_data[time_indices]
+                complete_values = np.all(np.isfinite(yearly_months), axis=0)
+                yearly_data[name][year_index] = np.where(
+                    complete_values, np.mean(yearly_months, axis=0), np.nan
+                )
+
+        return [year for year, _ in complete_year_time_indices], yearly_data
+
+    def _align_yearly_data(self, yearly_years, yearly_data, year_values):
+        aligned_data = np.full(
+            (len(year_values), *yearly_data.shape[1:]), np.nan, dtype=np.float32
+        )
+        year_indices = {year: index for index, year in enumerate(year_values)}
+        for yearly_index, year in enumerate(yearly_years):
+            aligned_data[year_indices[year]] = yearly_data[yearly_index]
+        return aligned_data
 
